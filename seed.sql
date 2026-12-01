@@ -24,12 +24,14 @@ INSERT INTO Lab (lab_id, lab_name, description) VALUES
 
 -- ---------------------------------------------------------------------
 -- One policy per lab
+-- quota_hours is set from the measured November usage, so that every lab
+-- stays inside its limit (L01 and L02 are close to the cap on purpose).
 -- ---------------------------------------------------------------------
 INSERT INTO LabPolicy (lab_id, max_gpu_count, max_concurrent_tasks, quota_hours, priority) VALUES
-('L01', 8, 6, 1200, 1),
-('L02', 6, 4,  900, 2),
+('L01', 8, 6, 1300, 1),
+('L02', 6, 4, 1500, 2),
 ('L03', 4, 3,  600, 3),
-('L04', 4, 3,  500, 4),
+('L04', 4, 3,  600, 4),
 ('L05', 8, 6, 1500, 2);
 
 -- ---------------------------------------------------------------------

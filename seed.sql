@@ -109,7 +109,7 @@ INSERT INTO Project (project_id, lab_id, created_by, name, description, created_
 -- ---------------------------------------------------------------------
 INSERT INTO Task (task_id, project_id, submitted_by, requested_gpu_count,
                   requested_vram_gb, estimated_hours, status, submitted_at) VALUES
-('T1039', 'P003', 'U0006', 1, 24,  3, 'Completed', '2026-11-23 13:50:00'),
+('T1039', 'P003', 'U0006', 1, 24,  3, 'Pending',   '2026-11-23 13:50:00'),
 ('T1041', 'P004', 'U0003', 2, 40,  8, 'Completed', '2026-11-23 20:10:00'),
 ('T1042', 'P001', 'U0003', 2, 40,  6, 'Running',   '2026-11-24 09:12:00'),
 ('T1043', 'P001', 'U0003', 1, 24,  2, 'Pending',   '2026-11-24 10:40:00'),
@@ -119,7 +119,6 @@ INSERT INTO Task (task_id, project_id, submitted_by, requested_gpu_count,
 -- Allocations (released_at = NULL means the GPU is still in use)
 -- ---------------------------------------------------------------------
 INSERT INTO Allocation (task_id, gpu_id, allocated_at, released_at) VALUES
-('T1039', 'G0301', '2026-11-23 14:00:00', '2026-11-23 17:02:00'),
 ('T1041', 'G0105', '2026-11-23 20:15:00', '2026-11-24 04:10:00'),
 ('T1041', 'G0106', '2026-11-23 20:15:00', '2026-11-24 04:10:00'),
 ('T1042', 'G0101', '2026-11-24 09:20:00', NULL),
@@ -133,9 +132,7 @@ INSERT INTO Allocation (task_id, gpu_id, allocated_at, released_at) VALUES
 -- Status history
 -- ---------------------------------------------------------------------
 INSERT INTO TaskEvent (task_id, old_status, new_status, `timestamp`, remark) VALUES
-('T1039', NULL,      'Pending',   '2026-11-23 13:50:00', 'Task created'),
-('T1039', 'Pending', 'Running',   '2026-11-23 14:00:00', 'Allocated G0301'),
-('T1039', 'Running', 'Completed', '2026-11-23 17:02:00', 'Finished normally'),
+('T1039', NULL,      'Pending',   '2026-11-23 13:50:00', 'Waiting for a server with lab write access'),
 ('T1041', NULL,      'Pending',   '2026-11-23 20:10:00', 'Task created'),
 ('T1041', 'Pending', 'Running',   '2026-11-23 20:15:00', 'Allocated G0105, G0106'),
 ('T1041', 'Running', 'Completed', '2026-11-24 04:10:00', 'Finished normally'),
@@ -151,5 +148,5 @@ INSERT INTO TaskEvent (task_id, old_status, new_status, `timestamp`, remark) VAL
 -- SELECT COUNT(*) FROM Lab;          -- 5
 -- SELECT COUNT(*) FROM GPU;          -- 24
 -- SELECT COUNT(*) FROM Task;         -- 5
--- SELECT COUNT(*) FROM Allocation;   -- 9
+-- SELECT COUNT(*) FROM Allocation;   -- 8
 -- SELECT * FROM Allocation WHERE released_at IS NULL;   -- 6 rows in use

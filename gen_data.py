@@ -24,6 +24,7 @@ import random
 import datetime as dt
 import os
 import sys
+from collections import Counter, defaultdict
 
 random.seed(8)
 
@@ -53,8 +54,8 @@ GPUS = [
     ('G0401', 'S04', 32), ('G0402', 'S04', 32), ('G0403', 'S04', 32), ('G0404', 'S04', 32),
 ]
 
-# servers a lab may use (read-write in seed.sql).  A lab with no read-write
-# server falls back to the two online servers, so the generator never dies.
+# Servers with read-write entries in seed.sql. Labs with read-only access
+# can submit tasks, but their tasks cannot receive an allocation.
 ACCESS = {
     'L01': {'S01', 'S02'},
     'L02': {'S02'},
@@ -63,10 +64,6 @@ ACCESS = {
     'L05': {'S01'},
 }
 ONLINE = {'S01', 'S02'}
-for lab in LABS:
-    if not ACCESS[lab]:
-        ACCESS[lab] = set(ONLINE)
-
 USABLE_GPUS = [g for g in GPUS if g[1] in ONLINE]
 
 FIRST = ['Li', 'Wang', 'Zhang', 'Liu', 'Chen', 'Yang', 'Zhao', 'Huang', 'Zhou', 'Wu',
@@ -154,13 +151,8 @@ project_created = {p[0]: p[4] for p in projects}
 # next_free[gpu] = the first moment the GPU is free again
 next_free = {g[0]: START for g in USABLE_GPUS}
 
-# seed.sql already holds some GPUs: T1042 and T1044 are still running, so
-# G0101, G0102 and G0201..G0204 must never be handed out again, otherwise
-# the unique key uq_alloc_one_active stops the import.
-SEED_BUSY = ['G0101', 'G0102', 'G0201', 'G0202', 'G0203', 'G0204']
-for gid in SEED_BUSY:
-    if gid in next_free:
-        next_free[gid] = dt.datetime(9999, 1, 1)
+# T1042 and T1044 already hold these GPUs in seed.sql through the snapshot.
+SEED_BUSY = {'G0101', 'G0102', 'G0201', 'G0202', 'G0203', 'G0204'}
 
 # released demo allocations only block the time before their release
 for gid, released in [('G0105', dt.datetime(2026, 11, 24, 4, 10)),
@@ -168,9 +160,7 @@ for gid, released in [('G0105', dt.datetime(2026, 11, 24, 4, 10)),
     if gid in next_free:
         next_free[gid] = released
 
-# GPUs that seed keeps busy for ever are not part of the free pool
-BUSY = set(SEED_BUSY)
-POOL = [gid for gid in next_free if gid not in BUSY]
+POOL = [gid for gid in next_free if gid not in SEED_BUSY]
 gpu_vram = {g[0]: g[2] for g in USABLE_GPUS}
 gpu_server = {g[0]: g[1] for g in USABLE_GPUS}
 
@@ -181,12 +171,16 @@ tasks = []             # task_id, project, user, gpus, vram, hours, status, subm
 allocations = []       # task_id, gpu_id, allocated_at, released_at
 events = []            # task_id, old, new, time, remark
 
-# reserve the last tasks for the Running / Pending states
-special = [('Running', N_RUNNING), ('Pending', N_PENDING)]
-special_ids = set()
-for status, n in special:
-    for _ in range(n):
-        special_ids.add(('special', status))
+def eligible_gpus(lab, vram):
+    candidates = (gid for gid in POOL
+                  if gpu_server[gid] in ACCESS[lab] and gpu_vram[gid] >= vram)
+    return sorted(candidates, key=next_free.__getitem__)
+
+
+def record_pending(task):
+    tid, project, submitter, n_gpu, vram, hours, _, submitted, _ = task
+    tasks.append((tid, project, submitter, n_gpu, vram, hours, 'Pending', submitted))
+    events.append((tid, None, 'Pending', submitted, 'Task created, waiting for eligible GPUs'))
 
 task_rows = []
 for i in range(N_TASKS):
@@ -212,39 +206,25 @@ for idx, row in enumerate(task_rows):
 for row in task_rows:
     tid, project, submitter, n_gpu, vram, hours, status, submitted, lab = row
 
+    if status == 'Running':
+        continue        # reserve capacity for current tasks after simulating the history
     if status == 'Pending':
-        tasks.append((tid, project, submitter, n_gpu, vram, hours, status, submitted))
-        events.append((tid, None, 'Pending', submitted, 'Task created, waiting for a GPU'))
+        record_pending(row)
         continue
 
-    # candidate GPUs: same lab access, enough VRAM
-    allowed_servers = ACCESS[lab]
-    cand = [gid for gid in POOL if gpu_server[gid] in allowed_servers
-            and gpu_vram[gid] >= vram]
-    if len(cand) < n_gpu:                       # relax the vram requirement
-        cand = [gid for gid in POOL if gpu_server[gid] in allowed_servers]
-    if len(cand) < n_gpu:                       # relax the lab access too
-        cand = [gid for gid in POOL if gpu_vram[gid] >= vram] or list(POOL)
-    if not cand:
-        cand = list(POOL)
-
-    # earliest free GPUs, then wait until all of them are free at the same time
-    cand.sort(key=lambda g: next_free[g])
-    chosen = cand[:n_gpu]
-    start = max(next_free[g] for g in chosen)
-    if start < submitted:
-        start = submitted
+    # Wait until the full set of eligible GPUs can be allocated together.
+    chosen = eligible_gpus(lab, vram)[:n_gpu]
+    if len(chosen) < n_gpu:
+        record_pending(row)
+        continue
+    start = max(submitted, next_free[chosen[-1]])
     duration = dt.timedelta(hours=hours)
 
     # a task can never start in the future: if the cluster is still full,
     # it stays in the queue instead of getting an impossible date
     if start + duration > NOW:
-        tasks.append((tid, project, submitter, n_gpu, vram, hours, 'Pending', submitted))
-        events.append((tid, None, 'Pending', submitted, 'Task created, waiting for a GPU'))
+        record_pending(row)
         continue
-
-    if status == 'Running':
-        continue        # handled after the loop, they must hold a GPU right now
 
     released = start + duration
     gap = dt.timedelta(minutes=random.randint(5, 40))
@@ -258,44 +238,31 @@ for row in task_rows:
     tasks.append((tid, project, submitter, n_gpu, vram, hours, final, submitted))
     events.append((tid, None, 'Pending', submitted, 'Task created'))
     events.append((tid, 'Pending', 'Running', start, 'Allocated ' + ', '.join(chosen)))
-    if released is not None:
-        remark = 'Finished normally' if final == 'Completed' else 'Process stopped with an error'
-        events.append((tid, 'Running', final, released, remark))
+    remark = 'Finished normally' if final == 'Completed' else 'Process stopped with an error'
+    events.append((tid, 'Running', final, released, remark))
 
 # ----------------------------------------------------------------------
-# 3b. the Running tasks: each one holds one GPU right now
+# 3b. Running tasks must hold every requested GPU at the snapshot time.
 # ----------------------------------------------------------------------
-running_used = set()
 for row in task_rows:
     if row[6] != 'Running':
         continue
     tid, project, submitter, n_gpu, vram, hours, status, submitted, lab = row
-    cand = [g for g in POOL
-            if gpu_server[g] in ACCESS[lab]
-            and gpu_vram[g] >= vram
-            and g not in running_used
-            and next_free[g] < NOW]
-    if not cand:
-        # no free GPU: the task is still waiting
-        tasks.append((tid, project, submitter, 1, vram, hours, 'Pending', submitted))
-        events.append((tid, None, 'Pending', submitted, 'Task created, waiting for a GPU'))
+    chosen = eligible_gpus(lab, vram)[:n_gpu]
+    if len(chosen) < n_gpu or next_free[chosen[-1]] > NOW:
+        record_pending(row)
         continue
-    g = cand[0]
-    start = NOW - dt.timedelta(minutes=random.randint(40, 180))
-    if start < next_free[g]:
-        start = next_free[g] + dt.timedelta(minutes=5)
-    running_used.add(g)
-    next_free[g] = NOW + dt.timedelta(days=3650)
-    allocations.append((tid, g, start, None))
-    tasks.append((tid, project, submitter, 1, vram, hours, 'Running', submitted))
+    start = max(submitted, next_free[chosen[-1]], NOW - dt.timedelta(minutes=random.randint(40, 180)))
+    for gid in chosen:
+        next_free[gid] = dt.datetime.max
+        allocations.append((tid, gid, start, None))
+    tasks.append((tid, project, submitter, n_gpu, vram, hours, 'Running', submitted))
     events.append((tid, None, 'Pending', submitted, 'Task created'))
-    events.append((tid, 'Pending', 'Running', start, 'Allocated ' + g))
+    events.append((tid, 'Pending', 'Running', start, 'Allocated ' + ', '.join(chosen)))
 
 # ----------------------------------------------------------------------
 # 3c. self check: the invariants must hold before we write the file
 # ----------------------------------------------------------------------
-from collections import defaultdict
-
 by_gpu = defaultdict(list)
 for tid, gid, s, r in allocations:
     by_gpu[gid].append((s, r if r else dt.datetime(9999, 1, 1)))
@@ -314,8 +281,8 @@ for tid, gid, s, r in allocations:
 
 task_submit = {t[0]: t[7] for t in tasks}
 task_status = {t[0]: t[6] for t in tasks}
+task_requirements = {t[0]: (project_lab[t[1]], t[3], t[4]) for t in tasks}
 user_lab = {u[0]: u[1] for u in users}
-proj_lab = {p[0]: p[1] for p in projects}
 
 bad_time = sum(1 for tid, gid, s, r in allocations
                if s < task_submit[tid] or (r is not None and r <= s))
@@ -328,10 +295,19 @@ for tid, st in task_status.items():
         bad_status += 1
 
 bad_lab = sum(1 for tid, project, submitter, *rest in tasks
-              if user_lab[submitter] != proj_lab[project])
+              if user_lab[submitter] != project_lab[project])
 
 # the GPUs that seed.sql keeps busy must never appear in the generated file
-bad_seed = sum(1 for tid, gid, s, r in allocations if gid in BUSY)
+bad_seed = sum(1 for tid, gid, s, r in allocations if gid in SEED_BUSY)
+bad_access = sum(1 for tid, gid, _, _ in allocations
+                 if gpu_server[gid] not in ACCESS[task_requirements[tid][0]])
+bad_vram = sum(1 for tid, gid, _, _ in allocations
+               if gpu_vram[gid] < task_requirements[tid][2])
+allocated_counts = Counter(tid for tid, _, _, _ in allocations)
+active_counts = Counter(tid for tid, _, _, r in allocations if r is None)
+bad_counts = sum(1 for tid, status in task_status.items()
+                 if allocated_counts[tid] != (0 if status == 'Pending' else task_requirements[tid][1])
+                 or active_counts[tid] != (task_requirements[tid][1] if status == 'Running' else 0))
 
 # nothing may happen in the future
 future_alloc = sum(1 for tid, gid, s, r in allocations
@@ -351,6 +327,12 @@ if bad_lab:
     errors.append('submitter not in the project lab: %d' % bad_lab)
 if bad_seed:
     errors.append('allocation on a GPU that seed already holds: %d' % bad_seed)
+if bad_access:
+    errors.append('allocation without lab write access: %d' % bad_access)
+if bad_vram:
+    errors.append('allocation below requested VRAM: %d' % bad_vram)
+if bad_counts:
+    errors.append('allocation count or active allocations mismatch task state: %d' % bad_counts)
 if future_alloc:
     errors.append('allocation in the future: %d' % future_alloc)
 if future_event:
@@ -360,7 +342,7 @@ if errors:
     for e in errors:
         print('INVARIANT FAILED:', e)
     sys.exit(1)
-print('self check  : OK (no overlap, one active allocation per GPU, status and lab consistent)')
+print('self check  : OK (permissions, VRAM, GPU counts, scheduling and task status)')
 
 # ----------------------------------------------------------------------
 # 4. write the SQL file
@@ -424,6 +406,11 @@ with open(OUT, 'w', encoding='utf-8', newline='\n') as fh:
     write_batch(fh, 'TaskEvent',
                 'task_id, old_status, new_status, `timestamp`, remark', event_rows)
 
+    # Reconcile the seed and generated inventory with both sets of allocations.
+    fh.write("\nUPDATE GPU AS g\n"
+             "LEFT JOIN Allocation AS a ON a.active_gpu = g.gpu_id\n"
+             "SET g.status = IF(a.allocation_id IS NULL, 'idle', 'busy')\n"
+             "WHERE g.status IN ('idle', 'busy');\n")
     fh.write('\nCOMMIT;\n')
 
 print('users      : %d' % len(users))

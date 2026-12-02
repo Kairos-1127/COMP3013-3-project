@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../app/database.php';
 require __DIR__ . '/../app/gpu_requests.php';
+require __DIR__ . '/../app/workspace.php';
 
 ini_set('session.use_strict_mode', '1');
 session_name('campus_gpu_session');
@@ -31,65 +32,48 @@ function csrfValid(string $token): bool
     return hash_equals($token, field($_POST, 'csrf'));
 }
 
-$view = field($_GET, 'view') ?: 'tasks';
+$view = field($_GET, 'view') ?: 'overview';
 $post = $_SERVER['REQUEST_METHOD'] === 'POST';
 $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
-$student = null;
+$actor = $student = null;
+$navigation = navigation('guest');
+$role = 'guest';
+$rows = $labs = [];
+$info = [];
 $error = null;
 $email = '';
 $values = ['project' => '', 'count' => '1', 'vram' => '24', 'hours' => '1'];
 $submitQueryMs = null;
 
 try {
-    $db = new Database();
-    if (isset($_SESSION['student'])) {
-        $student = $db->query(
-            "SELECT u.user_id, u.name, u.lab_id, l.lab_name FROM `User` u JOIN Lab l ON l.lab_id = u.lab_id
-             WHERE u.user_id = ? AND u.role = 'student'",
-            [$_SESSION['student']],
-        )->fetch() ?: null;
-    }
-
-    if ($post && $view === 'logout') {
-        if (!csrfValid($csrf)) {
-            http_response_code(403);
-            $error = 'This session form has expired.';
-            $view = $student ? 'tasks' : 'login';
-        } else {
+    $role = $_SESSION['role'] ?? 'guest';
+    $db = new Database($role);
+    $actor = null;
+    if (isset($_SESSION['uid'])) {
+        $actor = $db->query('SELECT u.user_id,u.role,u.lab_id,u.name,l.lab_name FROM `User` u LEFT JOIN Lab l ON u.lab_id=l.lab_id WHERE u.user_id=? AND u.role=?', [$_SESSION['uid'], $role])->fetch();
+        if (!$actor) {
             $_SESSION = [];
-            session_regenerate_id(true);
             go('?view=login');
         }
     }
-
-    if (!$student) {
-        unset($_SESSION['student']);
-        if ($view !== 'login') {
-            go('?view=login');
-        }
-        if ($post) {
-            $email = field($_POST, 'email');
-            $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
-            if (!csrfValid($csrf)) {
-                http_response_code(403);
-                $error = 'This sign-in form has expired. Please try again.';
-            } else {
-                $account = $db->query('SELECT user_id, role, password_hash FROM `User` WHERE email = ?', [$email])->fetch();
-                // The course seed stores SHA-256 hashes; sign in with those existing student accounts.
-                if (!$account || $account['role'] !== 'student' || !hash_equals($account['password_hash'], hash('sha256', $password))) {
-                    http_response_code(401);
-                    $error = 'Use a valid student email and password.';
-                } else {
-                    session_regenerate_id(true);
-                    $_SESSION = ['student' => $account['user_id']];
-                    go('?view=tasks');
-                }
-            }
-        }
+    $student = $role === 'student' ? $actor : null;
+    $navigation = navigation($role);
+    if ($post && !csrfValid($csrf)) {
+        throw new RequestRejected('The form expired. Reload the page and try again.');
+    }
+    if ($view === 'logout' && $post) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        go('?view=overview');
+    }
+    if (!isset($navigation[$view]) && !($view === 'task' && $student) && $view !== 'photo') {
+        if (!$actor) go('?view=login');
+        http_response_code(403);
+        $view = 'unavailable';
+        $error = 'Your account does not have access to this page.';
+    } elseif (!in_array($view, ['request','tasks','task'], true)) {
+        require __DIR__ . '/../app/pages.php';
     } else {
-        if ($view === 'login') {
-            go('?view=tasks');
-        }
         switch ($view) {
             case 'request':
                 $requestToken = $_SESSION['request_token'] ??= bin2hex(random_bytes(32));
@@ -122,7 +106,7 @@ try {
                         }
                     }
                 }
-                $projects = $db->query('SELECT project_id, name FROM Project WHERE lab_id = ? ORDER BY name, project_id', [$student['lab_id']])->fetchAll();
+                $projects = $db->query('SELECT project_id, name FROM LabProject WHERE lab_id = ? ORDER BY name, project_id', [$student['lab_id']])->fetchAll();
                 $policy = $db->query('SELECT max_gpu_count, max_concurrent_tasks, quota_hours FROM LabPolicy WHERE lab_id = ?', [$student['lab_id']])->fetch();
                 $freeDevices = availableGpus($db, $student['lab_id']);
                 $now = campusNow();
@@ -132,7 +116,7 @@ try {
             case 'tasks':
                 $tasks = $db->query(
                     'SELECT t.task_id, p.name AS project, t.status, t.requested_gpu_count, t.submitted_at
-                     FROM Task t JOIN Project p ON p.project_id = t.project_id
+                     FROM Task t JOIN LabProject p ON p.project_id = t.project_id
                      WHERE t.submitted_by = ? ORDER BY t.submitted_at DESC, t.task_id DESC LIMIT 50',
                     [$student['user_id']],
                 )->fetchAll();
@@ -140,7 +124,7 @@ try {
             case 'task':
                 $taskId = field($_GET, 'id');
                 $task = $db->query(
-                    'SELECT t.*, p.name AS project FROM Task t JOIN Project p ON p.project_id = t.project_id
+                    'SELECT t.*, p.name AS project FROM Task t JOIN LabProject p ON p.project_id = t.project_id
                      WHERE t.task_id = ? AND t.submitted_by = ?',
                     [$taskId, $student['user_id']],
                 )->fetch();
@@ -167,6 +151,9 @@ try {
                 $view = 'unavailable';
         }
     }
+ } catch (RequestRejected $rejection) {
+    http_response_code(422);
+    $error = $rejection->getMessage();
 } catch (Throwable $failure) {
     error_log((string) $failure);
     http_response_code(503);

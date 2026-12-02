@@ -12,15 +12,8 @@ function chip(string $status): string
     return '<span class="chip ' . $color . '">' . e($status) . '</span>';
 }
 
-$title = match ($view) {
-    'login' => 'Student sign-in',
-    'request' => 'Request GPUs',
-    'task' => 'Task ' . $taskId,
-    'tasks' => 'My tasks',
-    default => 'Workspace unavailable',
-};
+$title = $view === 'task' ? 'Task ' . ($taskId ?? '') : ($navigation[$view] ?? 'Workspace unavailable');
 $tab = $view === 'task' ? 'tasks' : $view;
-$navigation = $student ? ['tasks' => 'My tasks', 'request' => 'Request GPUs'] : ['login' => 'Student sign-in'];
 ?>
 <!doctype html>
 <html lang="en">
@@ -52,9 +45,9 @@ $navigation = $student ? ['tasks' => 'My tasks', 'request' => 'Request GPUs'] : 
                         <?php endforeach; ?>
                     </nav>
                 </details>
-                <span>Campus GPU</span><b>/</b>Student workspace
+                <span>Campus GPU</span><b>/</b><?= e(ucfirst($role)) ?> workspace
             </div>
-            <?php if ($student): ?>
+            <?php if ($actor): ?>
                 <form action="?view=logout" method="post">
                     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
                     <button class="sign-out" type="submit">Sign out</button>
@@ -65,7 +58,7 @@ $navigation = $student ? ['tasks' => 'My tasks', 'request' => 'Request GPUs'] : 
             <div class="head">
                 <div>
                     <h1><?= e($title) ?></h1>
-                    <?php if ($student): ?><p class="subtitle"><?= e($student['name']) ?> · <?= e($student['lab_name']) ?></p><?php endif; ?>
+                    <?php if ($actor): ?><p class="subtitle"><?= e($actor['name']) ?> · <?= e($actor['lab_name'] ?? 'Cluster administration') ?></p><?php endif; ?>
                 </div>
                 <?php if ($view === 'tasks'): ?><a class="btn" href="?view=request">Request GPUs</a><?php endif; ?>
                 <?php if ($view === 'task'): ?><a class="btn secondary" href="?view=tasks">Back to my tasks</a><?php endif; ?>
@@ -73,6 +66,7 @@ $navigation = $student ? ['tasks' => 'My tasks', 'request' => 'Request GPUs'] : 
 
             <?php if ($error): ?><p role="alert" class="form-error"><?= e($error) ?></p><?php endif; ?>
 
+            <?php if (!empty($_SESSION['notice'])): ?><p class="note" role="status"><?= e($_SESSION['notice']) ?></p><?php unset($_SESSION['notice']); endif; ?>
             <?php if ($view === 'login'): ?>
                 <section class="panel login-panel">
                     <form action="?view=login" method="post">
@@ -172,6 +166,7 @@ $navigation = $student ? ['tasks' => 'My tasks', 'request' => 'Request GPUs'] : 
                         </table>
                     </div>
                 <?php endif; ?>
+            <?php elseif ($view !== 'unavailable'): require __DIR__ . '/extra_view.php'; ?>
             <?php endif; ?>
 
             <footer>

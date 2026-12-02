@@ -999,3 +999,9 @@ footer {
 #filter-Failed:checked ~ .list-Failed {
   display: block;
 }
+.server-image { width:100%; aspect-ratio: 3/1; object-fit:contain; background:#efedf7; border-radius:8px; }
+.inline { display:flex; flex-wrap:wrap; gap:8px; }
+.stats { margin:20px 0; }
+.note { margin-bottom:16px; }
+
+.hero .btn {margin-top:14px} .stats {grid-template-columns:repeat(3,minmax(0,1fr))} @media(max-width:520px){.stats {grid-template-columns:1fr} .hero .art {opacity:.48}}

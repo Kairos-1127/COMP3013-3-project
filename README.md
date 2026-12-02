@@ -1,39 +1,29 @@
 # Campus GPU Cluster Management System
 
-The PHP student workspace loads lab projects and quota from MariaDB. Submitting a GPU request creates a task and records its outcome. The ZIP contains the earlier static walkthrough and its design reference.
+The current Group 8 demo combines the PHP site in `web/`, the application code in `app/`, and the single-file MariaDB export `CampusGPU.sql`. It includes public cluster inventory, student registration and requests, teacher project and usage pages, and administrator operations and policy editing.
 
-## Run locally with XAMPP
+## Start the demo on Windows
 
-1. Start MariaDB in XAMPP. If you need a fresh demo database, import `schema.sql`, `seed.sql`, and `insert.sql` in that order. The last file is optional for a smaller demo dataset. Use a fresh database instance for the import if an existing `campus_gpu` contains work you want to keep.
-2. In phpMyAdmin, run the following as an administrator. Replace the sample password and use the same password in the Apache configuration below.
+1. Install XAMPP with Apache, PHP and MariaDB. Download or clone the repository and keep the files together.
+2. Double-click **Open Campus GPU.cmd**. The first launch creates a private local database, imports `CampusGPU.sql`, and opens the site. Subsequent launches reuse this copy's saved state. The launcher uses separate loopback ports and does not require changes to XAMPP's existing configuration.
+3. If the launcher cannot find XAMPP, or you want to see the URL without opening a tab, run this from the repository folder:
 
-   ```sql
-   CREATE USER 'campus_gpu_web'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-local-password';
-   GRANT SELECT ON campus_gpu.* TO 'campus_gpu_web'@'127.0.0.1';
-   GRANT INSERT ON campus_gpu.Task TO 'campus_gpu_web'@'127.0.0.1';
-   GRANT INSERT ON campus_gpu.TaskEvent TO 'campus_gpu_web'@'127.0.0.1';
-   GRANT INSERT ON campus_gpu.Allocation TO 'campus_gpu_web'@'127.0.0.1';
-   GRANT UPDATE (status) ON campus_gpu.GPU TO 'campus_gpu_web'@'127.0.0.1';
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Open-CampusGPU.ps1 -Xampp 'D:\xampp' -NoBrowser
    ```
 
-3. Add an alias to XAMPP's local Apache configuration. Replace both paths with the absolute path to the repository's `web` directory. Only `web` should be exposed through Apache. Enable the `pdo_mysql` PHP extension and the Apache `env` module.
+By default, the launcher stores data and settings for this directory under `%LOCALAPPDATA%\CampusGPU-Group8`. Use `-StateRoot` to choose a different parent directory. A manual installation can run `setup.php` from the PHP command line with MariaDB running. Serve only `web/` in Apache. The manual installer creates `campus_gpu_g8` and writes a local account configuration outside `web/`.
 
-   ```apache
-   Alias /campus-gpu/ "D:/path/to/COMP3013-3-project/web/"
-   <Directory "D:/path/to/COMP3013-3-project/web/">
-       Require local
-       Options -Indexes
-       DirectoryIndex index.php
-       SetEnv GPU_DB_DSN "mysql:host=127.0.0.1;port=3306;dbname=campus_gpu;charset=utf8mb4"
-       SetEnv GPU_DB_USER "campus_gpu_web"
-       SetEnv GPU_DB_PASSWORD "replace-with-a-local-password"
-   </Directory>
-   ```
+## Demo walkthrough
 
-4. Restart Apache and open `http://localhost/campus-gpu/`. Sign in with a local seed student such as `lina@campus.edu` (password `123456`), choose **Request GPUs**, and submit a request. **My tasks** shows the saved status and allocation history. For a seed-only demo, choose `P001` and request two 40 GB GPUs for one hour to see an allocation. A 100 GB request shows the queue. The full dataset starts with all online GPUs occupied. Seed accounts use the project's existing SHA-256 demo credentials and are intended for local coursework.
+| Role | Account | Workflow |
+| --- | --- | --- |
+| Student | `maya@campus.edu` | Request 2 GPUs with 24 GB each for 3 hours on project `D001`. The first request uses `G0501` and `G0502`. A second request waits until the cards are free. |
+| Teacher | `alex@campus.edu` | Create a project and view the lab's members and usage. |
+| Administrator | `admin@campus.edu` | Use **Task operations** to complete the first run and release its cards. The waiting request starts when the released cards meet its requirements. |
 
-## Request rules
+All three demo accounts use `123456`. Use separate browser profiles or an incognito window for simultaneous roles. Finish the demo runs in **Task operations** to free the cards for the next walkthrough.
 
-- Students can submit requests for projects in their lab. The submitted GPU count, minimum memory per GPU, and duration are stored in `Task`.
-- Requests exceeding the lab's GPU limit or available monthly GPU-hours are rejected. Each month is charged for the part of a requested run in that month. Released GPUs count for actual time and active allocations reserve their estimated run time or elapsed time, whichever is longer. Dates use Asia/Shanghai.
-- Requests within quota enter `Pending` if they would exceed the lab's concurrent limits or if too few eligible GPUs are free. When all requested GPUs can be assigned, one transaction records the task as `Running`, writes the per-GPU allocations and task events, and marks the cards busy. Allocations are simulated in the database for coursework. `Pending` tasks remain queued until acted on by a future workflow.
+## Earlier versions
+
+The original PRE and static-page ZIPs preserve their submitted snapshots. `legacy/student-demo/` contains the earlier student-only database scripts and generator. Those scripts target the older `campus_gpu` schema. Use `CampusGPU.sql` for the current `campus_gpu_g8` application.

@@ -6,14 +6,22 @@ final class Database
     public readonly PDO $pdo;
     public float $queryMs = 0;
 
-    public function __construct()
+    public function __construct(string $role = 'guest')
     {
-        $user = getenv('GPU_DB_USER');
-        $password = getenv('GPU_DB_PASSWORD');
-        if (!$user || $password === false || $password === '') {
-            throw new RuntimeException('Set GPU_DB_USER and GPU_DB_PASSWORD before starting the web app.');
+        $configFile = getenv('G8_CONFIG') ?: __DIR__ . '/../local.php';
+        if (!is_file($configFile)) {
+            throw new RuntimeException('Run the Campus GPU launcher or php setup.php to configure this installation.');
         }
-        $dsn = getenv('GPU_DB_DSN') ?: 'mysql:host=127.0.0.1;port=3306;dbname=campus_gpu;charset=utf8mb4';
+        $config = require $configFile;
+        if (!isset($config['accounts'][$role])) {
+            throw new RuntimeException('Unknown database role.');
+        }
+        [$user, $password] = $config['accounts'][$role];
+
+        if (!$user || !$password) {
+            throw new RuntimeException('The Campus GPU application account is missing its credentials.');
+        }
+        $dsn = $config['dsn'];
         $this->pdo = new PDO($dsn, $user, $password, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
